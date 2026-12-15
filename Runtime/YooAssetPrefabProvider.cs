@@ -1,5 +1,6 @@
 #if DORIES_YOOASSET_SUPPORT
 using System;
+using System.Collections.Generic;
 using Dories.YooassetSystem.Runtime.AssetLoader;
 using UnityEngine;
 #if DORIES_UNITASK_SUPPORT
@@ -39,28 +40,41 @@ namespace Dories.ObjectPool.Runtime
             }
         }
 
-        public GameObjectTask LoadAsync(string packageName, string location)
+        // 每个地址持有的引用：一次成功的 LoadAsync 压入一个，Unload 弹出一个释放
+        private Dictionary<string, Stack<AssetRef<GameObject>>> _refs;
+
+        public async GameObjectTask LoadAsync(string packageName, string location)
         {
             var package = ResolvePackage(packageName);
-            return string.IsNullOrEmpty(package)
-                ? Loader.LoadAssetAsync<GameObject>(location)
-                : Loader.LoadAssetAsync<GameObject>(package, location);
+            var assetRef = string.IsNullOrEmpty(package)
+                ? await Loader.LoadAssetAsync<GameObject>(location)
+                : await Loader.LoadAssetAsync<GameObject>(package, location);
+            if (assetRef == null)
+                return null;
+
+            _refs ??= new Dictionary<string, Stack<AssetRef<GameObject>>>();
+            var key = RefKey(package, location);
+            if (!_refs.TryGetValue(key, out var stack))
+                _refs[key] = stack = new Stack<AssetRef<GameObject>>();
+            stack.Push(assetRef);
+            return assetRef.Asset;
         }
 
         public void Unload(string packageName, string location)
         {
-            if (_loader == null)
+            var key = RefKey(ResolvePackage(packageName), location);
+            if (_refs == null || !_refs.TryGetValue(key, out var stack))
                 return;
 
-            var package = ResolvePackage(packageName);
-            if (string.IsNullOrEmpty(package))
-                _loader.UnloadAsset(location);
-            else
-                _loader.UnloadAsset(package, location);
+            stack.Pop().Dispose();
+            if (stack.Count == 0)
+                _refs.Remove(key);
         }
 
         // 调用方传的包名优先，其次 Inspector 配置的包名，都为空走 AssetLoaderEntity 默认包
         private string ResolvePackage(string packageName) => string.IsNullOrEmpty(packageName) ? _packageName : packageName;
+
+        private string RefKey(string package, string location) => package + "|" + location;
     }
 }
 #endif
