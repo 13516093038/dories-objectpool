@@ -190,12 +190,17 @@ namespace Dories.ObjectPool.Runtime
 
             var prefab = await PrefabProvider.LoadAsync(packageName, location);
 
-            // 加载期间池已被销毁或加载结果为空：退还这次拿到的引用
-            if (this == null || prefab == null)
+            // 加载失败时没有拿到引用，不用退还
+            if (prefab == null)
+            {
+                Log.Error(Tag, $"预制体加载失败: {DisplayName(key)}");
+                return null;
+            }
+
+            // 加载期间池已销毁：退还这次拿到的引用
+            if (this == null)
             {
                 PrefabProvider.Unload(packageName, location);
-                if (prefab == null)
-                    Log.Error(Tag, $"预制体加载失败: {DisplayName(key)}");
                 return null;
             }
 
